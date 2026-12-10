@@ -1,0 +1,84 @@
+# Omarchy Snow (`neil.snow`)
+
+Live, weather-driven desktop snowfall with organic surface snowdrifts for the [Omarchy](https://omarchy.org) shell — featuring multi-layer parallax flakes, live theme adaptation, surface accumulation on the screen floor, dock, and open Hyprland windows, and instant on-demand winter controls.
+
+## Features
+
+- **Real-time local weather**: Automatically reads your Omarchy Weather location (or auto-detects via `geo.omarchy.org`) and checks Open-Meteo for live snowfall and wind:
+  - **Flurry** — airy, delicate drift when light snow starts outside
+  - **Steady** — cozy snow-day with big, fluffy foreground flakes and slow crystalline spin
+  - **Heavy** — lush three-plane winter snowfall
+  - **Blizzard** — windswept diagonal gusts driven by live wind speed & direction
+- **Organic snow accumulation & snowdrifts**:
+  - **Screen floor & bottom bar**: Slowly builds a layered, wind-sculpted snowbank along the bottom of each monitor (or along the top edge of a bottom bar), dipping cleanly beneath a bottom dock so icons stay unobstructed.
+  - **Omarchy dock**: Automatically tracks your dock's position, visibility, and background style — forming a continuous snowdrift along a glassy dock shelf or individual scalloped snow caps on each icon when the dock is transparent, and shedding snow when the dock tucks away.
+  - **Open Hyprland windows**: Accumulates along exposed top edges of floating and tiled windows, respecting occlusion by higher windows and vertical tiled gaps, tapering at rounded corners, and shaking off falling snow showers when windows move or close.
+  - **Tactile winter details**: Micro settling puffs when flakes touch down, delicate translucent frost icicles on thick ledge drifts, leeward wind banking, and gentle melt-away when snowfall stops.
+- **On-demand snow**: Trigger any snow mood right from the bar popup, right-click the bar icon to toggle snow instantly, or control it from the terminal / a Hyprland keybind.
+- **Adapts live to every Omarchy theme**: Reads `Commons.Color` reactively so snowflakes and snowdrifts harmonize with dark themes and stay crisp with cool frost rims on light themes.
+- **100% click-through & lightweight**: Uses Wayland empty input regions (`mask: Region {}`), pre-rendered theme SVG textures, tightly bounded per-surface drift canvases repainted only when dirty, and pauses completely (0% CPU/GPU) when not snowing or when the screen is locked.
+- **Desktop or Wallpaper layer**: Let snow drift gently across your whole desktop (under menus & lock screen) or strictly over your wallpaper behind open windows.
+
+## Install
+
+Install directly with the Omarchy plugin CLI:
+
+```bash
+omarchy plugin add https://github.com/neilofneils404/omarchy-snow.git --enable
+```
+
+Or install manually from a local clone:
+
+```bash
+git clone https://github.com/neilofneils404/omarchy-snow.git ~/.config/omarchy/plugins/neil.snow
+omarchy plugin validate ~/.config/omarchy/plugins/neil.snow
+omarchy plugin enable neil.snow --section right
+```
+
+## Bar Controls
+
+- **Left-click**: Open the Snow control card (mode selector, live weather readout, Desktop/Wallpaper layer, Drifts selector & Melt button, Opacity slider, Live Weather Check toggle, and optional city search)
+- **Right-click**: Instant toggle ("make it snow on command!")
+- **Middle-click**: Refresh live weather now
+
+## CLI & Hyprland Keybinds
+
+Control snowfall and snowdrifts from anywhere via `omarchy-shell snow`:
+
+```bash
+omarchy-shell snow flurry           # Light flurries
+omarchy-shell snow steady           # Cozy snow-day (big fluffy flakes)
+omarchy-shell snow heavy            # Heavy snowfall
+omarchy-shell snow blizzard         # Windswept blizzard
+omarchy-shell snow auto             # Follow live local weather
+omarchy-shell snow off              # Gently melt snow away
+omarchy-shell snow toggle           # Quick on/off toggle
+omarchy-shell snow layer top        # Over windows (under menus/lock)
+omarchy-shell snow layer wallpaper  # Behind windows, over wallpaper
+omarchy-shell snow drifts surfaces  # Accumulate on screen bottom, dock, and open windows
+omarchy-shell snow drifts bottom    # Accumulate on screen bottom and dock only
+omarchy-shell snow drifts off       # Disable snow accumulation
+omarchy-shell snow clear            # Gently melt accumulated snowdrifts now
+omarchy-shell snow opacity 0.65     # Adjust intensity (0.2–1.0)
+omarchy-shell snow refresh          # Fetch live weather now
+omarchy-shell snow status           # Print current JSON state
+```
+
+Example Hyprland keybind (`~/.config/hypr/bindings.conf`):
+
+```ini
+bindd = SUPER SHIFT, S, Toggle desktop snow, exec, omarchy-shell snow toggle
+```
+
+## Development & Tests
+
+```bash
+node tests/snow-model.test.js
+omarchy plugin validate .
+omarchy agent look plugin .
+omarchy agent look plugin . --set previewMode=steady --set previewPreset=steady
+```
+
+## License
+
+[MIT](LICENSE)
