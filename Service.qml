@@ -163,8 +163,8 @@ Item {
     var monIpc = monitor ? monitor.lastIpcObject : null
     var monX = (monIpc && isFinite(Number(monIpc.x))) ? Number(monIpc.x) : 0
     var monY = (monIpc && isFinite(Number(monIpc.y))) ? Number(monIpc.y) : 0
-    var reserved = (monIpc && Array.isArray(monIpc.reserved) && monIpc.reserved.length >= 4)
-      ? monIpc.reserved
+    var reserved = (monIpc && monIpc.reserved && monIpc.reserved.length >= 4)
+      ? [monIpc.reserved[0], monIpc.reserved[1], monIpc.reserved[2], monIpc.reserved[3]]
       : [0, 0, 0, 0]
     var workspace = monitor ? monitor.activeWorkspace : null
     var workspaceId = workspace ? workspace.id : -1
@@ -202,24 +202,15 @@ Item {
       var fs = Number(ipc.fullscreen) || 0
       if (fs > fullscreenMode) fullscreenMode = fs
 
-      if (Array.isArray(ipc.at) && ipc.at.length >= 2 && Array.isArray(ipc.size) && ipc.size.length >= 2) {
-        var lx = Number(ipc.at[0]) - monX
-        var ly = Number(ipc.at[1]) - monY
-        var lw = Number(ipc.size[0])
-        var lh = Number(ipc.size[1])
-        if (lx + lw > 0 && lx < screenW && ly + lh > 0 && ly < screenH) {
-          visibleWindows.push({
-            id: String(tl.address || ipc.address || ("w" + i)),
-            x: lx,
-            y: ly,
-            width: lw,
-            height: lh,
-            floating: Boolean(ipc.floating),
-            focusRank: isFinite(Number(ipc.focusHistoryID)) ? Number(ipc.focusHistoryID) : 9999,
-            fullscreen: fs
-          })
-        }
-      }
+      var rect = SnowModel.windowRect(ipc, monX, monY)
+      if (!rect || rect.x + rect.width <= 0 || rect.x >= screenW
+          || rect.y + rect.height <= 0 || rect.y >= screenH) continue
+
+      rect.id = String(tl.address || ipc.address || ("w" + i))
+      rect.floating = Boolean(ipc.floating)
+      rect.focusRank = isFinite(Number(ipc.focusHistoryID)) ? Number(ipc.focusHistoryID) : 9999
+      rect.fullscreen = fs
+      visibleWindows.push(rect)
     }
 
     var vis = _cfg ? _cfg.visibility : "first-app"

@@ -212,6 +212,22 @@ test("parseDockConfig resolves user overrides and falls back cleanly to defaults
   assert.equal(legacyAutohide.visibility, "hidden")
 })
 
+test("windowRect accepts Qt list geometry and places drifts above the floating frame", () => {
+  const list = (...items) => ({ ...items, length: items.length })
+  const ipc = {
+    at: list(2100, 280), size: list(600, 300), tags: list("omarchy-titlebar*"),
+    class: "foot", floating: true
+  }
+  const framed = SnowModel.windowRect(ipc, 1920, 100)
+  assert.deepEqual(framed, { x: 180, y: 150, width: 600, height: 330 })
+  const bare = { x: 180, y: 180, width: 600, height: 300 }
+  for (const change of [{ floating: false }, { tags: [] }, { class: "chromium" }]) {
+    assert.deepEqual(SnowModel.windowRect({ ...ipc, ...change }, 1920, 100), bare)
+  }
+  assert.equal(SnowModel.windowRect({ ...ipc, size: list(12) }, 0, 0), null)
+  assert.equal(SnowModel.windowRect({ ...ipc, at: list(NaN, 0) }, 0, 0), null)
+})
+
 test("computeSurfaces builds bottom ground, dock ledge with ground dip, and skips on fullscreen/off", () => {
   const surfaces = SnowModel.computeSurfaces({
     driftMode: "bottom",

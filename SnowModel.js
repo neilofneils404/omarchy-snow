@@ -661,6 +661,31 @@ function subtractInterval(segments, cutStart, cutEnd) {
   return out
 }
 
+// Quickshell IPC exposes at, size and tags as Qt lists, not JS arrays.
+// Hyprland reports client coordinates, excluding Omarchy's floating titlebar.
+function windowRect(ipc, monX, monY) {
+  if (!ipc || !ipc.at || !(ipc.at.length >= 2) || !ipc.size || !(ipc.size.length >= 2)) return null
+  var x = Number(ipc.at[0]) - monX
+  var y = Number(ipc.at[1]) - monY
+  var w = Number(ipc.size[0])
+  var h = Number(ipc.size[1])
+  if (!isFinite(x) || !isFinite(y) || !isFinite(w) || !isFinite(h) || w <= 0 || h <= 0) return null
+
+  // Match the stock workspace-modes.lua titlebar and its self-framed exceptions.
+  var tags = ipc.tags || []
+  var bar = 0
+  if (ipc.floating && !ipc.fullscreen) {
+    for (var i = 0; i < tags.length; i++) {
+      var tag = String(tags[i]).replace(/\*$/, "")
+      if (tag === "pip") { bar = 0; break }
+      if (tag === "omarchy-titlebar") bar = 30
+    }
+    if (/^((google-)?chrome|chromium|brave(-browser|-origin)?|microsoft-edge|vivaldi-stable|helium|WebcamOverlay-.*)$/i.test(ipc.class)
+        || (ipc.class === "Hermes" && ipc.title === "Hermes HUD")) bar = 0
+  }
+  return { x: x, y: y - bar, width: w, height: h + bar }
+}
+
 // Computes the ordered list of snow-catching horizontal ledges on one monitor
 // in screen-local logical coordinates:
 //   - "dock": top of Omarchy's dock when persistently showing
@@ -1385,6 +1410,7 @@ if (typeof module !== "undefined") {
     hashString: hashString,
     parseDockConfig: parseDockConfig,
     subtractInterval: subtractInterval,
+    windowRect: windowRect,
     computeSurfaces: computeSurfaces,
     createDriftState: createDriftState,
     localMaxDepth: localMaxDepth,
