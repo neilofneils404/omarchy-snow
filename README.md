@@ -41,6 +41,29 @@ omarchy plugin validate ~/.config/omarchy/plugins/neil.snow
 omarchy plugin enable neil.snow --section right
 ```
 
+## Remove
+
+Remove the plugin with the Omarchy plugin CLI:
+
+```bash
+omarchy plugin remove neil.snow
+```
+
+Optionally remove your saved plugin settings as well:
+
+```bash
+rm -f ~/.local/state/omarchy/settings/neil-snow.json
+```
+
+## Dependencies & Network
+
+- **Runtime:** Omarchy shell (Quickshell), Hyprland, and `curl` (included with Omarchy).
+- **Optional network requests:** When **Live Weather Check** is enabled (you can disable it anytime in the bar popup), the plugin queries fixed HTTPS endpoints via `curl` with timeouts and response-size limits:
+  - `https://geo.omarchy.org/` — fallback IP geolocation when neither Omarchy Weather nor a custom city is configured
+  - `https://api.open-meteo.com/v1/forecast` — live temperature, snowfall, and wind data
+  - `https://geocoding-api.open-meteo.com/v1/search` — on-demand city search from the popup's location picker
+- **Local files:** Persists its own settings to `~/.local/state/omarchy/settings/neil-snow.json`. Reads `~/.local/state/omarchy/settings/weather.json` and `~/.config/omarchy/shell.json` read-only and never modifies user configuration.
+
 ## Bar Controls
 
 - **Left-click**: Open the Snow control card (mode selector, live weather readout, Desktop/Wallpaper layer, Drifts selector & Melt button, Opacity slider, Live Weather Check toggle, and optional city search)
