@@ -1,6 +1,12 @@
-# Omarchy Snow (`neil.snow`)
+# Omarchy Snow
 
-Live, weather-driven desktop snowfall with organic surface snowdrifts for the [Omarchy](https://omarchy.org) shell — featuring multi-layer parallax flakes, live theme adaptation, surface accumulation on the screen floor, dock, and open Hyprland windows, and instant on-demand winter controls.
+Snow piles up on your windows and dock. Drag a window to shake it off.
+
+[![Snow falls on two windows and the dock. A drag shakes snow off one window, then the bar switches from Steady to Blizzard and Melt clears the drifts.](media/omarchy-snow.webp)](https://github.com/neilofneils404/omarchy-snow/raw/refs/heads/main/media/omarchy-snow.mp4)
+
+[Watch in 1080p · 13 seconds](https://github.com/neilofneils404/omarchy-snow/raw/refs/heads/main/media/omarchy-snow.mp4) · [Install](#install) · [Bar controls](#bar-controls)
+
+The `neil.snow` plugin for [Omarchy](https://omarchy.org) can follow your local weather or make it snow on demand. Choose **Desktop** and **Surfaces** to catch snow on Hyprland windows. The sun icon beside **Drifts** melts accumulated snow while flakes keep falling.
 
 ## Features
 
