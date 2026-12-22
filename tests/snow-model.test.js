@@ -450,4 +450,133 @@ test("strong wind banks snow deeper downwind and icicles only form on thick ledg
   }
 })
 
+function loadedBank(surface) {
+  const d = SnowModel.createDriftState(surface, 8)
+  for (let i = 0; i < d.cols; i++) {
+    d.heights[i] = d.displayHeights[i] = SnowModel.localMaxDepth(d, i, 1, 0.35)
+  }
+  d.maxHeight = Math.max(...d.heights)
+  return d
+}
+
+const bank = { kind: "window", id: "win:demo", x: 140, y: 210, width: 640, maxDepth: 24 }
+
+test("window snow has stable relief, preserves headroom and tapers at corners", () => {
+  const a = loadedBank(bank)
+  const b = loadedBank({ ...bank, x: 400 })
+  assert.deepEqual(a.heights, b.heights)
+  assert.equal(a.heights[0], 0)
+  assert.equal(a.heights.at(-1), 0)
+  assert.ok(Math.max(...a.heights) - Math.min(...a.heights.slice(10, -10)) > 6)
+  const tight = loadedBank({ ...bank, clearance: 6 })
+  for (let i = 0; i < tight.cols; i++) {
+    assert.ok(SnowModel.localMaxDepth(tight, i, 1.25, 1) <= 6)
+  }
+})
+
+test("slow movement carries snow, while sub-42px steps on a fast drag shed patches", () => {
+  let d = loadedBank(bank)
+  const original = d.heights.slice()
+  const drops = []
+  for (let i = 1; i <= 30; i++) {
+    ;[d] = SnowModel.syncDriftSurfaces([d], [{ ...bank, x: bank.x + i }], 8, drops, 1000 + i * 20)
+  }
+  assert.deepEqual(d.heights, original)
+  assert.equal(drops.length, 0)
+  for (let i = 1; i <= 22; i++) {
+    ;[d] = SnowModel.syncDriftSurfaces([d], [{ ...bank, x: bank.x + 30 - 12 * i }], 8, drops, 1600 + i * 20)
+  }
+  assert.ok(drops.length > 5)
+  assert.ok(drops.every(event => event.vx < 0 && event.mass > 0))
+  assert.ok(d.heights.some((h, i) => h < original[i] * 0.25))
+  assert.ok(d.heights.some((h, i) => h > original[i] * 0.55))
+  assert.deepEqual(d.heights, d.displayHeights)
+  const removed = original.reduce((sum, h, i) => sum + (h - d.heights[i]) * d.step, 0)
+  assert.ok(Math.abs(removed - drops.reduce((sum, e) => sum + e.mass, 0)) < 0.001)
+})
+
+test("tracking drops its visual lead when a drag stops, reverses or jumps", () => {
+  let drifts = [loadedBank(bank)]
+  const move = (dx, time) => {
+    drifts = SnowModel.syncDriftSurfaces(drifts, [{ ...bank, x: bank.x + dx }], 8, [], time)
+    const d = drifts[0]
+    assert.equal(d.x, bank.x + dx, "collision geometry must never be projected")
+    return d.vx * SnowModel.displayLead(d, time, 1 / 60)
+  }
+  assert.equal(move(10, 1000), 0)
+  move(20, 1016)
+  const offset = move(30, 1032)
+  assert.ok(offset > 0 && offset < 20)
+  assert.equal(SnowModel.displayLead(drifts[0], 1082, 1 / 60), 0)
+  assert.equal(move(20, 1048), 0)
+  assert.ok(move(10, 1064) < 0)
+  assert.equal(move(-130, 1080), 0)
+  assert.equal(move(-135, 1500), 0)
+})
+
+test("a timed drag sheds the same amount at 30, 60 and 120 Hz", () => {
+  function remaining(hz) {
+    let d = loadedBank(bank)
+    d.lastMove = 1000
+    for (let i = 1; i <= hz; i++) {
+      const rect = { ...bank, x: bank.x + 480 * i / hz }
+      ;[d] = SnowModel.syncDriftSurfaces([d], [rect], 8, [], 1000 + 1000 * i / hz)
+    }
+    return d.heights.reduce((sum, height) => sum + height, 0)
+  }
+  assert.ok(Math.abs(remaining(30) - remaining(60)) < 0.001)
+  assert.ok(Math.abs(remaining(120) - remaining(60)) < 0.001)
+})
+
+test("a moving occluder clips a stationary bank without a shower or ghost ledge", () => {
+  const existing = loadedBank(bank)
+  const areas = [{ x: 140, width: 160 }, { x: 530, width: 250 }].map((segment, i) => ({
+    ...bank, ...segment, originX: bank.x, owner: bank.id, id: bank.id + ":" + i
+  }))
+  const sheds = []
+  const split = SnowModel.syncDriftSurfaces([existing], areas, 8, sheds)
+  assert.equal(split.length, 2)
+  assert.equal(split[0].heights[15], existing.heights[15])
+  const [restored] = SnowModel.syncDriftSurfaces(split, [bank], 8, sheds)
+  assert.equal(restored.heights[15], existing.heights[15])
+  assert.equal(restored.heights[70], 0)
+  assert.deepEqual(SnowModel.syncDriftSurfaces([restored], [], 8, sheds, 4000, { [bank.id]: true }), [])
+  assert.deepEqual(sheds, [])
+})
+
+test("dragging beyond the screen edge keeps shaking snow off visible sections", () => {
+  let drifts = [loadedBank(bank)]
+  const drops = []
+  for (let x = 120; x >= -100; x -= 20) {
+    const area = { ...bank, x: Math.max(0, x), originX: x, windowWidth: bank.width,
+      width: bank.width + Math.min(0, x) }
+    drifts = SnowModel.syncDriftSurfaces(drifts, [area], 8, drops, 1000 - x)
+  }
+  assert.ok(drifts[0].travel > 0.6)
+  assert.ok(drops.filter(drop => drop.x === 0 && drop.vx < 0).length >= 4)
+  assert.ok(drops.every(drop => drop.x >= 0))
+})
+
+test("a shrinking gap clips both visible snow and collision heights immediately", () => {
+  const d = loadedBank(bank)
+  SnowModel.relaxDrift(d, 0.03, 1.1, 0.45)
+  const squeezed = { ...bank, clearance: 5, maxDepth: 5 }
+  const [fit] = SnowModel.syncDriftSurfaces([d], [squeezed], 8, [])
+  assert.equal(fit.maxHeight, 5)
+  assert.ok(fit.displayHeights.every(h => h <= 5))
+  assert.ok(fit.heights.every(h => h <= 5))
+  SnowModel.relaxDrift(fit, 0.03, 1.1, 0.45)
+  assert.ok(fit.caps.every(h => h <= 5))
+})
+
+test("particles launch only from released snow and their count is bounded", () => {
+  const event = { x: 50, y: 90, maxHeight: 12, width: 400, step: 4, heights: Array(100).fill(0) }
+  assert.deepEqual(SnowModel.shedOrigins(event, () => 0.5), [])
+  event.heights.fill(12, 40, 60)
+  const origins = SnowModel.shedOrigins(event, () => 0.5)
+  assert.ok(origins.length >= 10)
+  assert.ok(origins.every(o => o.x >= 210 && o.x < 290 && o.y <= 90))
+  assert.ok(SnowModel.shedOrigins({ ...event, heights: Array(2000).fill(50) }, () => 0.5).length <= 144)
+})
+
 console.log(`\nAll ${passed} tests passed.`)

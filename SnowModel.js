@@ -400,6 +400,9 @@ function deriveSnowPalette(bgHex, fgHex, accentHex, mutedHex) {
       crystalStroke: toHex(mixRgb(rimBase, fg, 0.25)),
       crystalGlow: toHex(softBase),
       haloOpacity: 0.34,
+      bankMid: toHex(mixRgb(coolIce, accent, 0.035)),
+      bankBlue: toHex(mixRgb({ r: 168, g: 200, b: 232 }, accent, 0.055)),
+      bankShade: toHex(mixRgb(slateIce, accent, 0.08)),
       driftTop: "#ffffff",
       driftMid: toHex(mixRgb(white, accent, 0.08)),
       driftBase: toHex(mixRgb(softBase, rimBase, 0.24)),
@@ -427,6 +430,9 @@ function deriveSnowPalette(bgHex, fgHex, accentHex, mutedHex) {
     crystalStroke: toHex(mixRgb(core, glint, 0.35)),
     crystalGlow: toHex(glint),
     haloOpacity: 0.45,
+    bankMid: toHex(mixRgb(coolIce, accent, 0.035)),
+    bankBlue: toHex(mixRgb({ r: 168, g: 200, b: 232 }, accent, 0.055)),
+    bankShade: toHex(mixRgb(slateIce, accent, 0.08)),
     driftTop: toHex(core),
     driftMid: toHex(soft),
     driftBase: toHex(mixRgb(soft, glint, 0.32)),
@@ -856,11 +862,15 @@ function computeSurfaces(opts) {
           }
           var segHeadroom = wy - ceiling
           if (segHeadroom < 5) continue
-          var winMaxDepth = clamp(Math.floor(segHeadroom - 1), 5, 13)
+          var winMaxDepth = clamp(Math.floor(segHeadroom - 1), 5, 24)
 
           surfaces.push({
             id: "win:" + baseId + (segs.length > 1 ? ":" + s : ""),
             kind: "window",
+            owner: "win:" + baseId,
+            originX: wx,
+            windowWidth: ww,
+            clearance: Math.floor(segHeadroom - 1),
             x: segX1,
             y: wy,
             width: segW,
@@ -898,9 +908,47 @@ function computeSurfaces(opts) {
   return surfaces
 }
 
+// A fixed profile in window-local pixels keeps the same pockets and overhangs
+// as the window moves. Interpolate seeded samples at several length scales.
+function snowNoise(seed, x, span) {
+  var v = x / span
+  var i = Math.floor(v)
+  function sample(index) {
+    var a = Math.imul(index ^ seed, 0x45d9f3b)
+    a = Math.imul(a ^ (a >>> 16), 0x45d9f3b)
+    return ((a ^ (a >>> 16)) >>> 0) / 4294967296
+  }
+  return sample(i) + (sample(i + 1) - sample(i)) * smoothstep(v - i)
+}
+
+function makeWindowProfile(drift) {
+  var seed = drift.hash
+  var profile = []
+  var offset = drift.x - drift.originX
+  for (var i = 0; i < drift.cols; i++) {
+    var x = offset + i * drift.step
+    var bank = snowNoise(seed, x, 78)
+    var billow = snowNoise(seed ^ 157, x, 29)
+    var fine = snowNoise(seed ^ 271, x, 9)
+    var pocket = snowNoise(seed ^ 677, x, 19)
+    var height = 0.10 + 0.43 * bank + 0.41 * billow + 0.20 * fine
+    profile.push({
+      depth: height,
+      lip: 0.45 + 2.8 * pocket * pocket + 0.8 * fine,
+      release: 0.1 + 1.25 * snowNoise(seed ^ 419, x, 36) + 0.20 * fine,
+      grain: snowNoise(seed ^ 923, x, 4)
+    })
+  }
+  return profile
+}
+
+function driftStep(surface, step) {
+  return surface.scallopSlots || surface.kind === "window" ? Math.min(4, step) : step
+}
+
 function createDriftState(surface, sampleStep) {
   var scallop = Boolean(surface.scallopSlots)
-  var step = scallop ? Math.min(4, sampleStep || DRIFT_SAMPLE_STEP) : (sampleStep || DRIFT_SAMPLE_STEP)
+  var step = driftStep(surface, sampleStep || DRIFT_SAMPLE_STEP)
   var width = Math.max(step * 4, Number(surface.width) || 120)
   var cols = Math.max(8, Math.ceil(width / step) + 1)
   var heights = new Array(cols)
@@ -909,10 +957,17 @@ function createDriftState(surface, sampleStep) {
     heights[i] = 0
     displayHeights[i] = 0
   }
-  return {
+  var drift = {
+    owner: surface.owner || surface.id,
+    originX: surface.originX !== undefined ? surface.originX : surface.x,
+    windowWidth: surface.windowWidth || width,
+    clearance: surface.clearance || Infinity,
+    travel: 0,
+    lastMove: 0,
+    vx: 0, vy: 0,
     id: String(surface.id || "ground"),
     kind: String(surface.kind || "ground"),
-    hash: hashString(surface.id || "ground"),
+    hash: hashString(surface.owner || surface.id || "ground"),
     x: Number(surface.x) || 0,
     y: Number(surface.y) || 0,
     width: width,
@@ -934,6 +989,8 @@ function createDriftState(surface, sampleStep) {
     opacity: 1.0,
     dirty: false
   }
+  if (drift.kind === "window") drift.profile = makeWindowProfile(drift)
+  return drift
 }
 
 function smoothstep(t) {
@@ -951,6 +1008,13 @@ function localMaxDepth(drift, colIdx, depthScale, windBias) {
   var localX = colIdx * drift.step
   var u = drift.width > 0 ? clamp(localX / drift.width, 0, 1) : 0.5
   var wBias = clamp(Number(windBias) || 0, -1, 1)
+
+  if (drift.kind === "window") {
+    var end = Math.min(localX, drift.width - localX)
+    var taper = Math.sqrt(smoothstep((end - drift.cornerRadius * 0.5) / 17))
+    var driftBias = 1 + wBias * (u - 0.5) * 0.28
+    return Math.min(drift.clearance, cap * drift.profile[colIdx].depth * driftBias * taper)
+  }
 
   // Gentle wind-sculpted dune profile so full drifts look organic, never flat bars.
   var phase = (drift.hash % 1000) * 0.006283185
@@ -1006,7 +1070,8 @@ function sampleDriftHeight(drift, screenX) {
   var i0 = Math.floor(f)
   var i1 = Math.min(drift.cols - 1, i0 + 1)
   var t = f - i0
-  return drift.heights[i0] * (1 - t) + drift.heights[i1] * t
+  var height = drift.heights[i0] * (1 - t) + drift.heights[i1] * t
+  return drift.kind === "window" ? Math.min(height, drift.clearance) : height
 }
 
 // Deposits a soft Gaussian puff of snow onto a drift when a flake lands.
@@ -1020,10 +1085,12 @@ function depositSnow(drift, screenX, flakeSize, accumulationRate, windBias, dept
   var size = clamp(Number(flakeSize) || 8, 3, 24)
   // Finer footprint for scalloped dock icons; wide soft Gaussian for continuous drifts.
   var rawSigmaPx = drift.scallopSlots ? (8 + size * 0.45) : (16 + size * 0.9)
+  if (drift.kind === "window") rawSigmaPx = 6 + size * 0.68
   var sigmaCols = clamp(rawSigmaPx / drift.step, 1.8, 5.2)
   var radius = Math.ceil(sigmaCols * 2.2)
   var peak = (0.34 + size * 0.032) * rate
-  if (drift.kind !== "ground") peak *= 0.85
+  if (drift.kind === "window") peak *= 2.45
+  else if (drift.kind !== "ground") peak *= 0.85
 
   var windLean = clamp(Number(windBias) || 0, -1, 1) * (drift.scallopSlots ? 0.45 : 1.15)
   var minC = Math.max(0, Math.floor(centerCol - radius))
@@ -1060,7 +1127,7 @@ function relaxDrift(drift, dt, depthScale, windBias) {
   var d = drift.displayHeights
   var n = drift.cols
   var wBias = clamp(Number(windBias) || 0, -1, 1)
-  var maxSlope = drift.scallopSlots ? 1.45 : 1.15
+  var maxSlope = drift.kind === "window" ? 3.15 : (drift.scallopSlots ? 1.45 : 1.15)
   var relaxRate = Math.min(0.45, stepDt * 3.8)
   var changed = false
 
@@ -1106,10 +1173,18 @@ function relaxDrift(drift, dt, depthScale, windBias) {
     h[n - 1] = 0
   }
 
+  var caps = drift.caps
+  if (!caps || drift.capScale !== depthScale || drift.capWind !== wBias) {
+    caps = new Array(n)
+    for (var col = 0; col < n; col++) caps[col] = localMaxDepth(drift, col, depthScale, wBias)
+    drift.caps = caps
+    drift.capScale = depthScale
+    drift.capWind = wBias
+  }
   var blend = Math.min(1.0, stepDt * 4.2)
   var maxH = 0
   for (var j = 0; j < n; j++) {
-    var cap = localMaxDepth(drift, j, depthScale, wBias)
+    var cap = caps[j]
     if (h[j] > cap) {
       h[j] = Math.max(cap, h[j] - Math.max(0.6, (h[j] - cap) * 3.0) * stepDt)
     }
@@ -1140,15 +1215,16 @@ function iciclesForDrift(drift) {
   var stride = Math.max(2, Math.round(minSpacingPx / step))
   var offset = 2 + (drift.hash % Math.max(1, stride - 1))
 
-  for (var i = offset; i < n - 2; i += stride) {
+  for (var i = offset; i < n - 2; i += stride + Math.round((snowNoise(drift.hash, i, 1) - 0.5) * stride)) {
     var h = hs[i]
     if (h < 6.8) continue
     // Require neighboring snow support so icicles never float in an empty gap.
     if (hs[i - 1] < 4.0 || hs[i + 1] < 4.0) continue
-    var jitter = ((drift.hash + i * 37) % 100) / 100
+    var jitter = snowNoise(drift.hash ^ 388, i, 1)
     var depthRatio = clamp((h - 6.5) / 5.5, 0, 1)
     var len = 2.6 + depthRatio * (2.6 + jitter * 2.4)
-    var w = 1.5 + depthRatio * 0.9
+    var w = 1.5 + depthRatio * (0.5 + jitter)
+    if (drift.kind === "window" && jitter < 0.32) continue
     out.push({
       x: Math.min(drift.width - 3, i * step + (jitter - 0.5) * 4),
       length: Number(len.toFixed(2)),
@@ -1213,16 +1289,145 @@ function resampleArray(src, nextCols) {
   return out
 }
 
+// Quickshell receives client geometry asynchronously. Project only the visual
+// position by about one render frame, never the physics or collision bounds.
+// Reject one-off teleports, reverse direction immediately and drop the lead
+// when samples stop arriving.
+function trackWindow(d, dx, dy, dt, continuous) {
+  var valid = continuous && dt >= 0.005 && dt < 0.09 && Math.abs(dx) + Math.abs(dy) < 105
+  function velocity(prev, delta) {
+    if (!valid || !delta) return 0
+    var v = delta / dt
+    if (prev * v < 0) return 0
+    return clamp(0.46 * prev + 0.54 * v, -1250, 1250)
+  }
+  d.vx = velocity(d.vx, dx)
+  d.vy = velocity(d.vy, dy)
+}
+
+function displayLead(d, now, frameSeconds) {
+  var age = Math.max(0, (now - d.lastMove) / 1000)
+  var frame = clamp(frameSeconds || 1 / 60, 0.007, 0.021)
+  return 1.28 * frame * (1 - smoothstep((age - frame) / (frame * 1.5)))
+}
+
+// Break the bank along its natural weak spots. Loss depends on travel at
+// speed, so a stream of small position updates still produces one cascade.
+function shakeWindow(d, dx, dy, now, shedOut) {
+  var distance = Math.sqrt(dx * dx + dy * dy)
+  if (!distance) return
+  var elapsed = (now - d.lastMove) / 1000
+  var dt = elapsed > 0 && elapsed < 0.15 ? elapsed : 0.05
+  trackWindow(d, dx, dy, elapsed, d.lastMove > 0)
+  if (elapsed > 0.18) d.travel = 0
+  d.lastMove = now
+  if (d.maxHeight < 0.6) return
+  var speed = distance / dt
+  var strength = smoothstep((speed - 75) / 510)
+  if (!strength) return
+  var old = d.travel
+  if (old >= 2.2) return
+  d.travel = Math.min(2.2, old + distance * strength / 310)
+  var powder = Math.exp(-0.48 * (d.travel - old))
+  var lost = []
+  var mass = 0
+  var tallest = 0
+  for (var i = 0; i < d.cols; i++) {
+    var p = d.profile[i]
+    var u = i * d.step / d.width
+    var threshold = p.release + 0.32 * (dx < 0 ? 1 - u : u)
+    var residual = 0.045 + 0.35 * p.grain * p.grain
+    var start = 1 - (1 - residual) * smoothstep((old - threshold) / 0.34)
+    var end = 1 - (1 - residual) * smoothstep((d.travel - threshold) / 0.34)
+    // Loose powder goes first. Denser sections stay until their bond breaks.
+    var keep = Math.max(0.15, powder * end / start)
+    var depth = d.displayHeights[i]
+    var drop = depth * (1 - keep)
+    lost.push(drop)
+    mass += drop * d.step
+    d.heights[i] *= keep
+    d.displayHeights[i] *= keep
+    tallest = Math.max(tallest, d.displayHeights[i])
+  }
+  if (mass > 0) {
+    if (shedOut) shedOut.push({
+      kind: "window", x: d.x, y: d.y, width: d.width, owner: d.owner,
+      maxHeight: d.maxHeight, intensity: strength, heights: lost,
+      step: d.step, mass: mass, vx: clamp(dx / dt, -1150, 1150),
+      vy: clamp(dy / dt, -750, 750)
+    })
+    d.maxHeight = tallest
+    d.shedDirty = true
+    d.dirty = true
+  }
+}
+
+// Sample only where snow actually came loose. Area rather than event count
+// controls the number of particles even at high refresh rates.
+function shedOrigins(shed, rand) {
+  var origins = []
+  var heights = shed.heights
+  if (!heights || !heights.length) return origins
+  var unit = Math.max(46, (shed.mass || 0) / 130, shed.width * 0.055)
+  var balance = rand() * unit
+  for (var i = 0; i < heights.length; i++) {
+    var h = heights[i]
+    if (h < 0.02) continue
+    balance += h * shed.step
+    while (balance >= unit && origins.length < 144) {
+      balance -= unit
+      origins.push({
+        x: shed.x + clamp((i + rand() - 0.5) * shed.step, 0, shed.width),
+        y: shed.y - rand() * Math.min(shed.maxHeight, 1.6 + h * 2)
+      })
+    }
+  }
+  return origins
+}
+
+// Reproject snow into the newly exposed sections when occlusion changes.
+// The window's own coordinates stay fixed even as the visible edge slides.
+function copyVisibleSnow(target, sources) {
+  var source = sources[0]
+  target.lastMove = source.lastMove
+  target.travel = source.travel
+  target.vx = source.vx
+  target.vy = source.vy
+  for (var i = 1; i < target.cols - 1; i++) {
+    var local = target.x - target.originX + i * target.step
+    for (var j = 0; j < sources.length; j++) {
+      var src = sources[j]
+      var offset = local - (src.x - src.originX)
+      if (offset < 0 || offset >= src.width) continue
+      var k = Math.min(src.cols - 1, Math.round(offset / src.step))
+      target.heights[i] = Math.min(src.heights[k], target.clearance)
+      target.displayHeights[i] = Math.min(src.displayHeights[k], target.clearance)
+      target.maxHeight = Math.max(target.maxHeight, target.displayHeights[i])
+      break
+    }
+  }
+  target.dirty = true
+}
+
 // Reconciles existing drift heightfields against a fresh surface list from the desktop.
 // Preserves accumulated snow across minor moves/resizes, shakes off snow on big jumps,
 // emits optional shedding events for falling snow showers, and gracefully fades removed surfaces.
-function syncDriftSurfaces(existingDrifts, nextSurfaces, sampleStep, shedOut) {
+function syncDriftSurfaces(existingDrifts, nextSurfaces, sampleStep, shedOut, nowMs, presentWindows) {
+  var now = nowMs === undefined ? Date.now() : nowMs
+  var sections = {}
+  var owners = {}
   var baseStep = sampleStep || DRIFT_SAMPLE_STEP
   var emitShed = Array.isArray(shedOut)
   var byId = {}
   var list = Array.isArray(existingDrifts) ? existingDrifts : []
   for (var i = 0; i < list.length; i++) {
-    if (list[i] && list[i].id) byId[list[i].id] = list[i]
+    var item = list[i]
+    if (!item || !item.id) continue
+    byId[item.id] = item
+    if (item.kind === "window" && !item.dying) {
+      if (!sections[item.owner]) sections[item.owner] = []
+      sections[item.owner].push(item)
+    }
   }
 
   var seen = {}
@@ -1234,40 +1439,66 @@ function syncDriftSurfaces(existingDrifts, nextSurfaces, sampleStep, shedOut) {
     if (!s || !s.id) continue
     seen[s.id] = true
     var prev = byId[s.id]
+    if (s.kind === "window") {
+      var owner = s.owner || s.id
+      var originX = s.originX !== undefined ? s.originX : s.x
+      // Process each old section once, before clipping to a new screen edge.
+      // A resize or a moving occluder alone should not dislodge any snow.
+      var sources = sections[owner]
+      if (!owners[owner] && sources && sources[0].windowWidth === (s.windowWidth || s.width)) {
+        for (var k = 0; k < sources.length; k++) {
+          var src = sources[k]
+          shakeWindow(src, originX - src.originX, s.y - src.y, now, emitShed ? shedOut : null)
+        }
+      }
+      owners[owner] = true
+      var clipped = !prev || prev.dying || prev.width !== s.width
+        || prev.windowWidth !== (s.windowWidth || s.width)
+        || prev.x - prev.originX !== s.x - originX
+      if (clipped) {
+        var next = createDriftState(s, baseStep)
+        if (sources) copyVisibleSnow(next, sources)
+        out.push(next)
+        continue
+      }
+      prev.originX = originX
+      var clearance = s.clearance || Infinity
+      if (prev.clearance !== clearance) {
+        prev.caps = null
+        prev.clearance = clearance
+        if (clearance < prev.maxHeight) {
+          // Clip the collision surface along with the rendered edge.
+          for (var col = 0; col < prev.cols; col++) {
+            prev.heights[col] = Math.min(prev.heights[col], clearance)
+            prev.displayHeights[col] = Math.min(prev.displayHeights[col], clearance)
+          }
+          prev.maxHeight = clearance
+          prev.dirty = true
+          prev.shedDirty = true
+        }
+      }
+    }
     if (prev) {
-      var movedDist = Math.abs(prev.x - s.x) + Math.abs(prev.y - s.y)
       var scallop = Boolean(s.scallopSlots)
-      var step = scallop ? Math.min(4, baseStep) : baseStep
+      var step = driftStep(s, baseStep)
       var nextCols = Math.max(8, Math.ceil(Math.max(step * 4, s.width) / step) + 1)
       if (nextCols !== prev.cols || step !== prev.step) {
         prev.heights = resampleArray(prev.heights, nextCols)
         prev.displayHeights = resampleArray(prev.displayHeights, nextCols)
+        prev.caps = null
         prev.cols = nextCols
         prev.step = step
         prev.dirty = true
       }
-      // Sharp window move shakes off part of its accumulated snow into a falling shower!
-      if (prev.kind === "window" && movedDist > 42 && prev.maxHeight > 0.6) {
-        if (emitShed) {
-          shedOut.push({
-            x: prev.x,
-            y: prev.y,
-            width: prev.width,
-            maxHeight: prev.maxHeight,
-            intensity: clamp(movedDist / 140, 0.45, 1.0),
-            kind: prev.kind
-          })
-        }
-        var keepRatio = movedDist > 90 ? 0.48 : 0.68
-        for (var k = 0; k < prev.cols; k++) {
-          prev.heights[k] *= keepRatio
-        }
-        prev.dirty = true
-      }
-      var geomChanged = prev.x !== s.x || prev.y !== s.y || prev.width !== s.width
+      var geomChanged = prev.width !== s.width
         || prev.maxDepth !== s.maxDepth
+        || prev.cornerRadius !== (Number(s.cornerRadius) || 0)
+        || prev.iconSize !== (Number(s.iconSize) || 0)
+        || prev.iconInset !== (Number(s.iconInset) || 0)
         || prev.scallopSlots !== scallop
         || prev.slotSize !== (Number(s.slotSize) || 0)
+        || (s.kind === "ground" && prev.x !== s.x)
+        || prev.dipMaxDepth !== (s.dipMaxDepth !== undefined ? s.dipMaxDepth : s.maxDepth)
         || prev.dipX !== (s.dipX !== undefined ? s.dipX : -1)
         || prev.dipWidth !== (s.dipWidth !== undefined ? s.dipWidth : 0)
       prev.x = Number(s.x) || 0
@@ -1284,7 +1515,10 @@ function syncDriftSurfaces(existingDrifts, nextSurfaces, sampleStep, shedOut) {
       prev.dipMaxDepth = s.dipMaxDepth !== undefined ? Number(s.dipMaxDepth) : prev.maxDepth
       prev.dying = false
       prev.opacity = 1.0
-      if (geomChanged) prev.dirty = true
+      if (geomChanged) {
+        prev.caps = null
+        prev.dirty = true
+      }
       out.push(prev)
     } else {
       out.push(createDriftState(s, baseStep))
@@ -1296,6 +1530,7 @@ function syncDriftSurfaces(existingDrifts, nextSurfaces, sampleStep, shedOut) {
   for (var m = 0; m < list.length && out.length < MAX_DRIFT_SURFACES; m++) {
     var old = list[m]
     if (!old || seen[old.id]) continue
+    if (old.kind === "window" && (owners[old.owner] || (presentWindows && presentWindows[old.owner]))) continue
     if (old.maxHeight > 0.4 && old.opacity > 0.04) {
       if (!old.dying && emitShed && old.maxHeight > 0.8) {
         shedOut.push({
@@ -1303,6 +1538,9 @@ function syncDriftSurfaces(existingDrifts, nextSurfaces, sampleStep, shedOut) {
           y: old.y,
           width: old.width,
           maxHeight: old.maxHeight,
+          owner: old.owner,
+          heights: old.displayHeights.slice(),
+          step: old.step,
           intensity: 0.9,
           kind: old.kind
         })
@@ -1419,6 +1657,8 @@ if (typeof module !== "undefined") {
     relaxDrift: relaxDrift,
     iciclesForDrift: iciclesForDrift,
     meltDrift: meltDrift,
+    displayLead: displayLead,
+    shedOrigins: shedOrigins,
     syncDriftSurfaces: syncDriftSurfaces,
     defaultSettings: defaultSettings,
     parseSettings: parseSettings,

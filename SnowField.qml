@@ -1,5 +1,6 @@
 import QtQuick
 import "SnowModel.js" as SnowModel
+import "WindowBank.js" as WindowBank
 
 // Per-monitor GPU-accelerated snowfall field with organic surface snowdrifts.
 // Renders pre-baked theme-adapted SVG snowflake sprites across 3 parallax depth
@@ -17,7 +18,8 @@ Item {
   property bool paused: false
   property var sprites: []
   property var palette: null
-  property var surfaces: []
+  property var surfaceLayout: null
+  signal windowMoved()
   property bool driftsEnabled: true
 
   // Emitted once fade-out, drift melting, and shed puffs finish so the host PanelWindow hides cleanly.
@@ -26,7 +28,7 @@ Item {
 
   readonly property int maxFlakes: 220
   readonly property int maxDrifts: SnowModel.MAX_DRIFT_SURFACES
-  readonly property int maxPuffs: 40
+  readonly property int maxPuffs: 196
   property int _activeCount: 0
   property int _activeTarget: 0
   property int _activePuffs: 0
@@ -34,6 +36,9 @@ Item {
   property real _time: 0.0
   property real _maxDriftHeight: 0.0
   property real _paintAccum: 0.0
+  property real _driftAccum: 0.0
+  property real _frameSeconds: 1 / 60
+  property real _followUntil: 0
   property bool _clearing: false
   property string _lastAppliedPreset: "none"
   property string _lastPaletteSig: ""
@@ -125,6 +130,8 @@ Item {
     var puffs = []
     for (var p = 0; p < maxPuffs; p++) {
       puffs.push({
+        drag: 0,
+        owner: "",
         active: false,
         x: 0,
         y: 0,
@@ -167,6 +174,8 @@ Item {
     p.vx = _rand(-14, 14)
     p.vy = _rand(-18, -5)
     p.gravity = 42
+    p.drag = 0
+    p.owner = ""
     p.size = Math.max(4.5, flakeSize * 0.78)
     p.grow = 7.5
     p.age = 0
@@ -178,48 +187,80 @@ Item {
     if (_activePuffs < maxPuffs) _activePuffs++
   }
 
-  // Powdery snow shower tumbling off a ledge when a window drags/closes or dock tucks away.
+  // Packed pieces carry some of the ledge's momentum. Loose grains and
+  // powder slow down in the air and hang in its wake.
+  readonly property string chunkSprite: SnowModel.svgToDataUri(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">' +
+    '<defs><linearGradient id="ice" x2="0%" y2="100%"><stop stop-color="#ffffff"/>' +
+    '<stop offset=".56" stop-color="#eef7ff"/><stop offset="1" stop-color="#93b6d8"/></linearGradient></defs>' +
+    '<path fill="url(#ice)" d="M4 26Q1 17 9 16Q11 8 19 10Q28 2 35 14Q44 12 44 23Q49 34 37 33' +
+    'Q33 41 23 37Q16 43 12 35Q4 36 4 26Z"/><circle cx="4" cy="12" r="2" fill="white"/></svg>')
+
   function _spawnShedShower(shed) {
-    if (!shed || !(shed.width > 12)) return
-    var count = Math.round(SnowModel.clamp((shed.width / 46) * (shed.intensity || 0.7), 6, 18))
+    var origins = SnowModel.shedOrigins(shed, Math.random)
+    var vx = shed.vx || 0
+    var vy = shed.vy || 0
     var wind = root.useLiveWind ? root.liveWindBias : 0.45
-    for (var i = 0; i < count; i++) {
+    for (var i = 0; i < origins.length; i++) {
       var p = _allocPuff()
-      var frac = (i + Math.random() * 0.85) / count
-      var sz = _rand(5.0, 9.5 + Math.min(5.0, (shed.maxHeight || 4) * 0.45))
+      var choice = Math.random()
+      var chunk = choice < 0.23 && shed.maxHeight > 4
+      var mist = choice > 0.86
+      var size = chunk ? _rand(7, Math.min(19, 7 + shed.maxHeight * 0.9))
+                       : mist ? _rand(12, 27) : _rand(2.4, 6.8)
+      var carry = chunk ? _rand(0.26, 0.58) : _rand(0.03, 0.30)
       p.active = true
-      p.x = shed.x + frac * shed.width - sz * 0.5
-      p.y = shed.y - _rand(0, Math.max(2, shed.maxHeight * 0.75))
-      p.vx = _rand(-36, 36) + wind * 32
-      p.vy = _rand(-24, 34)
-      p.gravity = _rand(185, 290)
-      p.size = sz
-      p.grow = -1.6
+      p.owner = shed.owner
+      p.x = origins[i].x - size * 0.5
+      p.y = origins[i].y - size * 0.55
+      p.vx = vx * carry + _rand(-75, 75) + wind * 18
+      p.vy = vy * carry - _rand(12, 82) * (0.55 + shed.intensity)
+      p.gravity = chunk ? _rand(660, 880) : mist ? 95 : _rand(270, 540)
+      p.drag = chunk ? 0.95 : mist ? 4.8 : 2.4
+      p.size = size
+      p.grow = mist ? size * 1.25 : -size * 0.48
       p.age = 0
-      p.life = _rand(0.55, 1.05)
-      p.alpha = _rand(0.68, 0.94)
-      p.spriteIdx = Math.random() < 0.7 ? 0 : 4
+      p.life = chunk ? _rand(0.64, 1.06) : mist ? _rand(0.24, 0.54) : _rand(0.65, 1.32)
+      p.alpha = mist ? _rand(0.13, 0.30) : _rand(0.78, 1)
+      p.spriteIdx = chunk ? -1 : mist ? 4 : 0
       p.rot = _rand(0, 360)
-      p.rotSpeed = _rand(-120, 120)
+      p.rotSpeed = _rand(-280, 280) + vx * 0.28
     }
-    var alive = 0
-    for (var j = 0; j < maxPuffs; j++) if (_puffs[j].active) alive++
-    _activePuffs = alive
+    if (origins.length) _activePuffs = Math.min(maxPuffs, _activePuffs + origins.length)
   }
 
   function _syncSurfaces() {
-    var nextList = root.driftsEnabled && Array.isArray(root.surfaces) ? root.surfaces : []
+    var nextList = driftsEnabled && surfaceLayout ? surfaceLayout.surfaces : []
+    var owners = driftsEnabled && surfaceLayout ? surfaceLayout.presentWindows : {}
     var sheds = []
-    _drifts = SnowModel.syncDriftSurfaces(_drifts, nextList, SnowModel.DRIFT_SAMPLE_STEP, sheds)
-    if (sheds.length > 0 && !root.paused && root.width > 0 && root.height > 0) {
-      for (var i = 0; i < sheds.length; i++) {
-        _spawnShedShower(sheds[i])
+    var moved = false
+    for (var k = 0; k < nextList.length; k++) {
+      var next = nextList[k]
+      var old = _drifts[k]
+      if (next.kind === "window" && old && old.id === next.id
+          && (old.x !== next.x || old.y !== next.y || old.width !== next.width)) {
+        moved = true
+        break
       }
     }
-    _syncDriftItems(true)
+    if (moved) {
+      windowMoved()
+      _followUntil = Date.now() + 90
+    }
+    _drifts = SnowModel.syncDriftSurfaces(_drifts, nextList, SnowModel.DRIFT_SAMPLE_STEP,
+      root.paused || !driftsEnabled || _clearing ? null : sheds, Date.now(), owners)
+    for (var i = 0; i < sheds.length; i++) _spawnShedShower(sheds[i])
+    _syncDriftItems(false, true)
   }
 
-  function _syncDriftItems(forcePaint) {
+  function _positionBank(canvas, d, now) {
+    var lead = d.kind === "window" ? SnowModel.displayLead(d, now, _frameSeconds) : 0
+    canvas.x = Math.round(d.x + (d.vx || 0) * lead)
+    canvas.y = Math.round(d.y + (d.vy || 0) * lead - (canvas.height - canvas.padBottom))
+  }
+
+  function _syncDriftItems(forcePaint, layoutOnly) {
+    var now = Date.now()
     var drifts = _drifts
     var count = drifts ? drifts.length : 0
     var palSig = root.palette && root.palette.signature ? root.palette.signature : ""
@@ -237,7 +278,8 @@ Item {
         continue
       }
       var d = drifts[i]
-      var show = d.maxHeight > 0.08 && d.opacity > 0.02
+      var show = d.maxHeight > 0.08 && d.opacity > 0.02 && !(d.kind === "window" && d.dying)
+      var replaced = canvas.driftData !== d
       canvas.driftData = d
       var padTop = d.kind === "ground" ? 14 : 10
       // Extra bottom room on window/dock ledges for subtle frost icicles.
@@ -245,14 +287,15 @@ Item {
       var targetH = Math.ceil(d.maxDepth + padTop + padBottom)
       canvas.padTop = padTop
       canvas.padBottom = padBottom
-      canvas.x = d.x
-      canvas.y = Math.round(d.y - (targetH - padBottom))
       canvas.width = Math.max(8, Math.ceil(d.width))
       canvas.height = Math.max(12, targetH)
-      canvas.opacity = Math.max(0, Math.min(1, d.opacity * root.userOpacity))
+      _positionBank(canvas, d, now)
+      var fade = d.kind === "window" ? Math.min(1, d.maxHeight / 1.5) : 1
+      canvas.opacity = Math.max(0, Math.min(1, fade * d.opacity * root.userOpacity))
       canvas.visible = show
 
-      if (show && (forcePaint || paletteChanged || d.dirty)) {
+      if (show && (forcePaint || replaced || paletteChanged || d.shedDirty || (!layoutOnly && d.dirty))) {
+        d.shedDirty = false
         d.dirty = false
         canvas.requestPaint()
       }
@@ -310,7 +353,7 @@ Item {
   }
 
   onPresetChanged: _syncPreset()
-  onSurfacesChanged: _syncSurfaces()
+  onSurfaceLayoutChanged: _syncSurfaces()
   onDriftsEnabledChanged: _syncSurfaces()
   onPaletteChanged: _syncDriftItems(true)
   onUserOpacityChanged: _syncDriftItems(false)
@@ -473,6 +516,11 @@ Item {
           }
         }
 
+        if (d.kind === "window") {
+          WindowBank.paint(ctx, d, baseY, pal)
+          return
+        }
+
         // 2. Soft contact shadow grounding the drift on docks and windows.
         if (isLedge) {
           ctx.save()
@@ -602,8 +650,8 @@ Item {
       id: puffImg
       property int spriteIndex: 0
       visible: false
-      z: 2
-      source: (root.sprites && root.sprites.length > spriteIndex) ? root.sprites[spriteIndex] : ""
+      z: 3
+      source: spriteIndex === -1 ? root.chunkSprite : (root.sprites && root.sprites.length > spriteIndex) ? root.sprites[spriteIndex] : ""
       sourceSize: Qt.size(32, 32)
       smooth: true
       mipmap: true
@@ -622,6 +670,17 @@ Item {
       var dt = Math.min(frameTime, 0.05)
       if (dt <= 0) return
 
+      root._frameSeconds += (dt - root._frameSeconds) * 0.12
+      if (root._followUntil) {
+        var now = Date.now()
+        for (var wi = 0; wi < root._drifts.length; wi++) {
+          var bank = root._drifts[wi]
+          if (bank.kind !== "window") continue
+          var canvas = driftRepeater.itemAt(wi)
+          if (canvas) root._positionBank(canvas, bank, now)
+        }
+        if (now >= root._followUntil) root._followUntil = 0
+      }
       root._time += dt
       var t = root._time
 
@@ -746,11 +805,8 @@ Item {
         var alivePuffs = 0
         for (var pi = 0; pi < root.maxPuffs; pi++) {
           var pf = root._puffs[pi]
+          if (!pf.active) continue
           var pItem = puffRepeater.itemAt(pi)
-          if (!pf.active) {
-            if (pItem && pItem.visible) pItem.visible = false
-            continue
-          }
           pf.age += dt
           if (pf.age >= pf.life || pf.y > height + 30) {
             pf.active = false
@@ -758,12 +814,39 @@ Item {
             continue
           }
           alivePuffs++
+          var oldBottom = pf.y + pf.size * 0.8
           pf.vy += pf.gravity * dt
+          if (pf.drag) {
+            var damping = 1 / (1 + pf.drag * dt)
+            pf.vx *= damping
+            pf.vy *= damping
+          }
           pf.x += pf.vx * dt
           pf.y += pf.vy * dt
+          // A tumbling clump can land on a lower ledge, but never on its source.
+          if (pf.spriteIdx === -1 && pf.vy > 0 && canDeposit) {
+            var landingX = pf.x + pf.size * 0.5
+            for (var li = 0; li < driftCount; li++) {
+              var ledge = drifts[li]
+              if (ledge.dying || ledge.owner === pf.owner || landingX < ledge.x
+                  || landingX > ledge.x + ledge.width) continue
+              var top = ledge.y - SnowModel.sampleDriftHeight(ledge, landingX)
+              if (oldBottom <= top && pf.y + pf.size * 0.8 >= top) {
+                SnowModel.depositSnow(ledge, landingX, pf.size, 0.65, windDir, cfg.driftDepthScale)
+                pf.vy = -24
+                pf.gravity = 84
+                pf.spriteIdx = 4
+                pf.grow = pf.size
+                pf.life = 0.22
+                pf.age = 0
+                break
+              }
+            }
+          }
           pf.rot = (pf.rot + pf.rotSpeed * dt) % 360
           var lifeU = pf.age / pf.life
-          var fadeEnv = lifeU < 0.18 ? (lifeU / 0.18) : (1.0 - (lifeU - 0.18) / 0.82)
+          var fadeEnv = pf.drag ? 1 - SnowModel.smoothstep((lifeU - 0.30) / 0.70)
+                               : (lifeU < 0.18 ? lifeU / 0.18 : (1 - lifeU) / 0.82)
           var sz = Math.max(2.5, pf.size + pf.grow * lifeU)
           if (pItem) {
             pItem.x = pf.x
@@ -780,6 +863,11 @@ Item {
       }
 
       // Advance snowdrift physics (slumping + wind-drift creep while snowing, melting when off/clearing/dying).
+      root._paintAccum += dt
+      root._driftAccum += dt
+      if (root._driftAccum < 1 / 30 - 0.001) return
+      var driftDt = root._driftAccum
+      root._driftAccum = 0
       var maxH = 0.0
       var keepDrifts = null
       for (var k = 0; k < driftCount; k++) {
@@ -787,13 +875,13 @@ Item {
         var shouldMelt = drift.dying || root._clearing || !cfg.active || !root.driftsEnabled
         if (shouldMelt) {
           var meltSpeed = root._clearing ? 4.2 : (drift.dying ? 3.6 : (!root.driftsEnabled ? 3.5 : 0.65))
-          var alive = SnowModel.meltDrift(drift, dt, meltSpeed)
+          var alive = SnowModel.meltDrift(drift, driftDt, meltSpeed)
           if (!alive && drift.dying) {
             if (!keepDrifts) keepDrifts = drifts.slice(0, k)
             continue
           }
         } else {
-          SnowModel.relaxDrift(drift, dt, cfg.driftDepthScale, windDir)
+          SnowModel.relaxDrift(drift, driftDt, cfg.driftDepthScale, windDir)
         }
         if (keepDrifts) keepDrifts.push(drift)
         if (drift.maxHeight > maxH) maxH = drift.maxHeight
@@ -808,8 +896,7 @@ Item {
       }
 
       // Throttle snowdrift Canvas repaints to ~14 Hz (only repaints dirty surfaces).
-      root._paintAccum += dt
-      if (root._paintAccum >= 0.07 || keepDrifts) {
+      if (root._paintAccum >= 0.065 || keepDrifts || maxH <= 0.15) {
         root._paintAccum = 0.0
         root._syncDriftItems(false)
       }

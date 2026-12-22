@@ -155,7 +155,7 @@ Item {
       ? Number(root.shell.bar.barSizeFor(screenObj ? screenObj.name : ""))
       : 0
 
-    if (root.driftMode === "off" || !(screenW > 0) || !(screenH > 0)) return []
+    if (root.driftMode === "off" || !(screenW > 0) || !(screenH > 0)) return null
 
     var monitor = (screenObj && typeof Hyprland !== "undefined" && Hyprland)
       ? Hyprland.monitorFor(screenObj)
@@ -178,12 +178,15 @@ Item {
     var occupied = false
     var fullscreenMode = 0
     var visibleWindows = []
+    var presentWindows = {}
 
     for (var i = 0; i < toplevels.length; i++) {
       var tl = toplevels[i]
       if (!tl) continue
       var ws = tl.workspace
       var ipc = tl.lastIpcObject || {}
+      var windowId = String(tl.address || ipc.address || ("w" + i))
+      presentWindows["win:" + windowId] = true
       var wsId = ws ? ws.id : (ipc.workspace ? Number(ipc.workspace.id) : -1)
       var wsName = ws ? String(ws.name || "") : (ipc.workspace ? String(ipc.workspace.name || "") : "")
 
@@ -206,7 +209,7 @@ Item {
       if (!rect || rect.x + rect.width <= 0 || rect.x >= screenW
           || rect.y + rect.height <= 0 || rect.y >= screenH) continue
 
-      rect.id = String(tl.address || ipc.address || ("w" + i))
+      rect.id = windowId
       rect.floating = Boolean(ipc.floating)
       rect.focusRank = isFinite(Number(ipc.focusHistoryID)) ? Number(ipc.focusHistoryID) : 9999
       rect.fullscreen = fs
@@ -225,7 +228,7 @@ Item {
     var iconInset = Style.spacing.md
     var slotSize = iconSize + iconInset * 2
 
-    return SnowModel.computeSurfaces({
+    var surfaces = SnowModel.computeSurfaces({
       driftMode: root.driftMode,
       snowLayer: root.snowLayer,
       screenWidth: screenW,
@@ -250,6 +253,7 @@ Item {
       windows: visibleWindows,
       cornerRadius: Style.cornerRadius
     })
+    return { surfaces: surfaces, presentWindows: presentWindows }
   }
 
   // ---- Settings persistence
@@ -529,8 +533,7 @@ Item {
     onTriggered: root._surfaceRevision++
   }
 
-  // Detect whether any active workspace currently holds a floating window so drag/resize sync
-  // can run snappily (~260ms) without polling unnecessarily fast on purely tiled workspaces.
+  // Tiled desktops need only an occasional check between compositor events.
   readonly property bool _hasActiveFloatingWindows: {
     var _rev = root._surfaceRevision
     if (typeof Hyprland === "undefined" || !Hyprland || !Hyprland.toplevels || !Hyprland.monitors) return false
@@ -552,17 +555,18 @@ Item {
     return false
   }
 
-  // Adaptive background sync while window-surface snowdrifts are actively rendering:
-  // ~260ms when floating windows are present (snappy mouse drags/resizes), 1200ms otherwise.
+  // lastIpcObject changes drive the surface binding directly. Only request
+  // per-frame geometry while a window is actually moving. No subprocesses.
   Timer {
     id: windowGeometrySync
-    interval: root._hasActiveFloatingWindows ? 260 : 1200
+    property int fastFrames: 0
+    interval: fastFrames > 0 ? 16 : (root._hasActiveFloatingWindows ? 56 : 1200)
     repeat: true
     running: !root.sessionLocked && root.driftMode === "surfaces" && root.snowLayer === "top"
       && (root.isSnowing || root._anyScreenVisuallyActive)
     onTriggered: {
+      if (fastFrames > 0) fastFrames--
       Hyprland.refreshToplevels()
-      hyprSurfaceSettle.restart()
     }
   }
 
@@ -726,7 +730,8 @@ Item {
         sprites: root.snowSprites
         palette: root.snowPalette
         driftsEnabled: root.driftMode !== "off"
-        surfaces: root.surfacesForScreen(snowWin.modelData, snowField.width, snowField.height)
+        onWindowMoved: windowGeometrySync.fastFrames = 14
+        surfaceLayout: root.surfacesForScreen(snowWin.modelData, snowField.width, snowField.height)
       }
     }
   }
