@@ -33,14 +33,6 @@ Install directly with the Omarchy plugin CLI:
 omarchy plugin add https://github.com/neilofneils404/omarchy-snow.git --enable
 ```
 
-Or install manually from a local clone:
-
-```bash
-git clone https://github.com/neilofneils404/omarchy-snow.git ~/.config/omarchy/plugins/neil.snow
-omarchy plugin validate ~/.config/omarchy/plugins/neil.snow
-omarchy plugin enable neil.snow --section right
-```
-
 ## Remove
 
 Remove the plugin with the Omarchy plugin CLI:
