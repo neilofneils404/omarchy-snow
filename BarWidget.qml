@@ -31,8 +31,9 @@ BarWidget {
   }
 
   readonly property string currentMode: snowService ? snowService.mode : (previewMode || "auto")
-  readonly property string activePreset: snowService ? snowService.effectivePreset : (previewPreset || "none")
+  readonly property string activePreset: snowService ? snowService.effectivePreset : (previewPreset ? SnowModel.effectivePresetForMode(currentMode, previewPreset, Style.reduceMotion) : "none")
   readonly property bool isSnowing: snowService ? snowService.isSnowing : (activePreset !== "none")
+  readonly property bool autoMotionSuppressed: snowService ? snowService.autoMotionSuppressed : (currentMode === "auto" && Style.reduceMotion)
   readonly property bool isManual: currentMode !== "auto" && currentMode !== "off"
   readonly property string currentLayer: snowService ? snowService.snowLayer : "top"
   readonly property string currentDrifts: snowService ? snowService.driftMode : (previewDrifts || "surfaces")
@@ -80,6 +81,7 @@ BarWidget {
   readonly property string statusBadgeText: {
     if (currentMode === "off") return strings.t("status.off")
     if (isManual) return strings.t("status.manual").arg(presetLabel(activePreset))
+    if (autoMotionSuppressed) return strings.t("status.reducedMotion")
     if (isSnowing) return strings.t("status.snowing").arg(presetLabel(activePreset))
     if (fetchingWeather && !weather) return strings.t("status.checking")
     if (weatherError && !weather) return strings.t("status.offline")
@@ -93,6 +95,8 @@ BarWidget {
       raw = strings.t("tooltip.off")
     } else if (isManual) {
       raw = strings.t("tooltip.manual").arg(presetLabel(activePreset))
+    } else if (autoMotionSuppressed) {
+      raw = strings.t("tooltip.reducedMotion")
     } else if (isSnowing) {
       raw = strings.t("tooltip.liveSnow").arg(presetLabel(activePreset)).arg(locationName)
     } else if (weather && weather.valid) {

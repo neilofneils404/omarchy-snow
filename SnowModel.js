@@ -19,12 +19,21 @@ function sanitizeText(value, maxLength) {
   var str = String(value === undefined || value === null ? "" : value)
   // Strip C0/C1 control characters and Unicode bidi/zero-width spoof chars.
   str = str.replace(/[\x00-\x1f\x7f-\x9f]/g, " ")
+  str = str.replace(/[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, "")
   // Strip any HTML-like tags and stray angle brackets so AutoText never triggers.
   str = str.replace(/<[^>]*>/g, "")
   str = str.replace(/[<>]/g, "")
   str = str.replace(/\s+/g, " ").replace(/^\s+|\s+$/g, "")
   if (str.length > limit) str = str.slice(0, limit)
   return str
+}
+
+// The ambient, automatic effect respects the shell's reduced-motion setting.
+// Selecting a manual preset is an explicit request for this decorative effect.
+function effectivePresetForMode(mode, livePreset, reduceMotion) {
+  if (mode === "off") return "none"
+  if (mode === "auto") return reduceMotion ? "none" : livePreset
+  return VALID_MODES.indexOf(mode) >= 2 ? mode : "none"
 }
 
 function clamp(value, min, max) {
@@ -1626,6 +1635,7 @@ if (typeof module !== "undefined") {
     MAX_DRIFT_SURFACES: MAX_DRIFT_SURFACES,
     DRIFT_SAMPLE_STEP: DRIFT_SAMPLE_STEP,
     sanitizeText: sanitizeText,
+    effectivePresetForMode: effectivePresetForMode,
     clamp: clamp,
     safeJsonParse: safeJsonParse,
     countryCode: countryCode,

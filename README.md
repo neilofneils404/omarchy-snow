@@ -62,6 +62,11 @@ rm -f ~/.local/state/omarchy/settings/neil-snow.json
 - **Right-click**: Instant toggle ("make it snow on command!")
 - **Middle-click**: Refresh live weather now
 
+**Reduced motion:** live/automatic snowfall pauses immediately when Omarchy disables animations.
+Weather information and your chosen settings remain available. Selecting a manual
+snowfall preset is an explicit opt-in to this visual effect; choosing Live again
+respects the global setting. No existing settings are rewritten.
+
 ## CLI & Hyprland Keybinds
 
 Control snowfall and snowdrifts from anywhere via `omarchy-shell snow`:

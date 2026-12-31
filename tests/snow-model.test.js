@@ -580,3 +580,21 @@ test("particles launch only from released snow and their count is bounded", () =
 })
 
 console.log(`\nAll ${passed} tests passed.`)
+
+
+test("automatic snowfall respects reduced motion without changing explicit modes", () => {
+  for (const preset of ["none", "flurry", "steady", "heavy", "blizzard"]) {
+    assert.equal(SnowModel.effectivePresetForMode("auto", preset, false), preset)
+    assert.equal(SnowModel.effectivePresetForMode("auto", preset, true), "none")
+    if (preset !== "none") {
+      assert.equal(SnowModel.effectivePresetForMode(preset, "none", true), preset)
+    }
+  }
+  assert.equal(SnowModel.effectivePresetForMode("off", "heavy", true), "none")
+  assert.equal(SnowModel.effectivePresetForMode("invalid", "heavy", false), "none")
+  assert.equal(SnowModel.parseSettings(SnowModel.serializeSettings({ mode: "auto" })).mode, "auto")
+})
+
+test("sanitizeText removes bidi and invisible spoof controls", () => {
+  assert.equal(SnowModel.sanitizeText("A\u202eB\u2066C\u200bD"), "ABCD")
+})

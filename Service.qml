@@ -72,11 +72,10 @@ Item {
 
   // ---- Effective snow output
   readonly property string livePreset: (weather && weather.valid) ? weather.preset : "none"
-  readonly property string effectivePreset: {
-    if (mode === "off") return "none"
-    if (mode === "auto") return livePreset
-    return mode
-  }
+  readonly property bool autoMotionSuppressed: mode === "auto" && Style.reduceMotion
+  readonly property string effectivePreset: SnowModel.effectivePresetForMode(mode, livePreset, Style.reduceMotion)
+  // Immediately hide and pause ambient motion; do not even animate its exit.
+  readonly property bool effectPaused: sessionLocked || autoMotionSuppressed
   readonly property bool isSnowing: effectivePreset !== "none"
   readonly property bool isManual: mode !== "auto" && mode !== "off"
   readonly property bool sessionLocked: !!(shell && shell.sessionLocked)
@@ -441,6 +440,7 @@ Item {
       themeMode: snowPalette.isLight ? "light" : "dark",
       location: locationLabel,
       livePreset: livePreset,
+      autoMotionSuppressed: autoMotionSuppressed,
       weather: weather
     })
   }
@@ -500,7 +500,7 @@ Item {
   Connections {
     target: Hyprland
     function onRawEvent(event) {
-      if (root.driftMode === "off" || (!root.isSnowing && !root._anyScreenVisuallyActive)) return
+      if (root.effectPaused || root.driftMode === "off" || (!root.isSnowing && !root._anyScreenVisuallyActive)) return
       var name = event ? String(event.name || "") : ""
       switch (name) {
       case "openwindow": case "closewindow": case "movewindow": case "movewindowv2":
@@ -562,7 +562,7 @@ Item {
     property int fastFrames: 0
     interval: fastFrames > 0 ? 16 : (root._hasActiveFloatingWindows ? 56 : 1200)
     repeat: true
-    running: !root.sessionLocked && root.driftMode === "surfaces" && root.snowLayer === "top"
+    running: !root.effectPaused && root.driftMode === "surfaces" && root.snowLayer === "top"
       && (root.isSnowing || root._anyScreenVisuallyActive)
     onTriggered: {
       if (fastFrames > 0) fastFrames--
@@ -703,7 +703,7 @@ Item {
       function clearFieldDrifts() { snowField.clearDrifts() }
 
       screen: modelData
-      visible: !root.sessionLocked && (root.isSnowing || snowField.visuallyActive)
+      visible: !root.effectPaused && (root.isSnowing || snowField.visuallyActive)
       anchors { top: true; bottom: true; left: true; right: true }
       color: "transparent"
 
@@ -726,7 +726,7 @@ Item {
         userOpacity: root.snowOpacity
         liveWindBias: (root.weather && root.weather.valid) ? root.weather.liveWindBias : 0.35
         useLiveWind: root.mode === "auto" && !!(root.weather && root.weather.valid)
-        paused: root.sessionLocked
+        paused: root.effectPaused
         sprites: root.snowSprites
         palette: root.snowPalette
         driftsEnabled: root.driftMode !== "off"
