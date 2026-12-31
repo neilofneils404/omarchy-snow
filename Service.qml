@@ -75,7 +75,7 @@ Item {
   readonly property bool autoMotionSuppressed: mode === "auto" && Style.reduceMotion
   readonly property string effectivePreset: SnowModel.effectivePresetForMode(mode, livePreset, Style.reduceMotion)
   // Immediately hide and pause ambient motion; do not even animate its exit.
-  readonly property bool effectPaused: sessionLocked || autoMotionSuppressed
+  readonly property bool effectPaused: sessionLocked || (Style.reduceMotion && !isManual)
   readonly property bool isSnowing: effectivePreset !== "none"
   readonly property bool isManual: mode !== "auto" && mode !== "off"
   readonly property bool sessionLocked: !!(shell && shell.sessionLocked)
