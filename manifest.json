@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "neil.snow",
   "name": "Snow",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "neil",
   "description": "Live weather-driven desktop snowfall that adapts to your Omarchy theme",
   "kinds": [

@@ -24,7 +24,7 @@ Item {
   readonly property string omarchyWeatherLocPath: stateSettingsDir + "/weather.json"
   readonly property string userShellConfigPath: home + "/.config/omarchy/shell.json"
   readonly property string defaultShellConfigPath: omarchyPath + "/config/omarchy/shell.json"
-  readonly property string userAgent: "omarchy-snow/1.0 (+https://github.com/omacom/omarchy)"
+  readonly property string userAgent: "omarchy-snow/1.0.1 (+https://github.com/omacom/omarchy)"
 
   // ---- Persisted user settings
   property string mode: "auto"          // auto | off | flurry | steady | heavy | blizzard
@@ -36,6 +36,14 @@ Item {
   property var customLocation: null     // { name, latitude, longitude, country } or null
 
   property bool _settingsLoaded: false
+  property bool _omarchyLocationLoaded: false
+  // Permission belongs to a single request chain. Disabling automatic checks
+  // also invalidates in-flight requests so completion cannot start a follow-up.
+  property bool _geoRequestActive: false
+  property bool _geoRequestExplicit: false
+  property bool _weatherRequestActive: false
+  property bool _searchRequestActive: false
+  property bool _pendingSearchExplicit: false
 
   // ---- Dock & desktop surface tracking
   property string _userShellRaw: ""
@@ -289,7 +297,7 @@ Item {
     if (SnowModel.VALID_MODES.indexOf(m) === -1) return false
     mode = m
     _saveSettings()
-    if (m === "auto" && !weather) refreshWeather()
+    if (m === "auto" && !weather) refreshIfNeeded()
     return true
   }
 
@@ -336,7 +344,32 @@ Item {
   function setRefreshEnabled(enabled) {
     refreshEnabled = !!enabled
     _saveSettings()
-    if (refreshEnabled && !weather) refreshWeather()
+    if (refreshEnabled) refreshIfNeeded()
+  }
+
+  onRefreshEnabledChanged: if (!refreshEnabled) _cancelNetworkRequests()
+
+  function _networkAllowed(explicit) {
+    // Never begin even a startup request before the persisted choice loads.
+    return _settingsLoaded && (refreshEnabled || explicit === true)
+  }
+
+  function _cancelNetworkRequests() {
+    // Invalidate first: a stopped process can still deliver completion signals.
+    _geoRequestActive = false
+    _geoRequestExplicit = false
+    _weatherRequestActive = false
+    _searchRequestActive = false
+    _pendingSearchExplicit = false
+    _pendingSearchQuery = ""
+    geocodeDebounce.stop()
+    geoProc.running = false
+    weatherProc.running = false
+    geocodeProc.running = false
+    detectingLocation = false
+    fetchingWeather = false
+    searchingLocation = false
+    searchResults = []
   }
 
   function setCustomLocation(loc) {
@@ -352,35 +385,42 @@ Item {
     }
     searchResults = []
     _saveSettings()
-    Qt.callLater(refreshWeather)
+    Qt.callLater(refreshIfNeeded)
   }
 
   function clearCustomLocation() {
     setCustomLocation(null)
-    if (!SnowModel.hasCoordinates(omarchyLocation) && !SnowModel.hasCoordinates(detectedLocation)) {
-      detectLocation()
-    }
   }
 
-  function searchLocations(query) {
+  function searchLocations(query, explicit) {
     var clean = SnowModel.sanitizeText(query || "", 60)
-    if (clean.length < 2) {
+    if (clean.length < 2 || !_networkAllowed(explicit)) {
+      _pendingSearchQuery = ""
+      _pendingSearchExplicit = false
+      _searchRequestActive = false
       searchResults = []
       searchingLocation = false
       geocodeDebounce.stop()
+      geocodeProc.running = false
       return
     }
     _pendingSearchQuery = clean
+    _pendingSearchExplicit = explicit === true
     searchingLocation = true
     geocodeDebounce.restart()
   }
 
   function _runGeocodeSearch() {
-    if (!_pendingSearchQuery || _pendingSearchQuery.length < 2) {
+    if (!_pendingSearchQuery || _pendingSearchQuery.length < 2 || !_networkAllowed(_pendingSearchExplicit)) {
       searchingLocation = false
       return
     }
-    if (geocodeProc.running) geocodeProc.running = false
+    if (geocodeProc.running) {
+      _searchRequestActive = false
+      geocodeProc.running = false
+      geocodeDebounce.restart()
+      return
+    }
     var url = "https://geocoding-api.open-meteo.com/v1/search?name="
       + encodeURIComponent(_pendingSearchQuery)
       + "&count=5&language=en&format=json"
@@ -388,30 +428,33 @@ Item {
       "curl", "-fsS", "--max-time", "5", "--max-filesize", "65536",
       "-A", root.userAgent, url
     ]
+    _searchRequestActive = true
     geocodeProc.running = true
   }
 
-  function detectLocation() {
-    if (geoProc.running) return
+  function detectLocation(explicit) {
+    if (!_networkAllowed(explicit) || geoProc.running) return
+    _geoRequestActive = true
+    _geoRequestExplicit = explicit === true
     detectingLocation = true
     geoProc.running = true
   }
 
   function refreshIfNeeded() {
-    if (!refreshEnabled && mode !== "auto") return
-    if (!hasLocationCoords) {
-      detectLocation()
-      return
-    }
-    refreshWeather()
+    if (!_networkAllowed(false)) return
+    // Use an existing Omarchy location before falling back to IP geolocation.
+    if (!hasCustomLocation && !_omarchyLocationLoaded) return
+    refreshWeather(false)
   }
 
-  function refreshWeather() {
+  function refreshWeather(explicit) {
+    if (!_networkAllowed(explicit)) return
     if (!hasLocationCoords) {
-      detectLocation()
+      detectLocation(explicit)
       return
     }
     if (weatherProc.running) return
+    _weatherRequestActive = true
     fetchingWeather = true
     weatherError = false
     var lat = activeLocation.latitude
@@ -441,6 +484,7 @@ Item {
       location: locationLabel,
       livePreset: livePreset,
       autoMotionSuppressed: autoMotionSuppressed,
+      refreshEnabled: refreshEnabled,
       weather: weather
     })
   }
@@ -463,16 +507,13 @@ Item {
     onFileChanged: reload()
     onLoaded: {
       root.omarchyLocation = SnowModel.parseLocationFile(text())
-      if (root._settingsLoaded && !root.hasCustomLocation) {
-        if (SnowModel.hasCoordinates(root.omarchyLocation)) root.refreshWeather()
-        else if (!SnowModel.hasCoordinates(root.detectedLocation)) root.detectLocation()
-      }
+      root._omarchyLocationLoaded = true
+      if (!root.hasCustomLocation) root.refreshIfNeeded()
     }
     onLoadFailed: {
       root.omarchyLocation = SnowModel.parseLocationFile("")
-      if (root._settingsLoaded && !root.hasCustomLocation && !SnowModel.hasCoordinates(root.detectedLocation)) {
-        root.detectLocation()
-      }
+      root._omarchyLocationLoaded = true
+      if (!root.hasCustomLocation) root.refreshIfNeeded()
     }
   }
 
@@ -578,18 +619,25 @@ Item {
     command: ["curl", "-fsS", "--max-time", "5", "--max-filesize", "8192", "-A", root.userAgent, "https://geo.omarchy.org/"]
     stdout: StdioCollector {
       onStreamFinished: {
+        if (!root._geoRequestActive) return
+        var explicit = root._geoRequestExplicit
+        root._geoRequestActive = false
+        root._geoRequestExplicit = false
         root.detectingLocation = false
+        if (!root._networkAllowed(explicit)) return
         var parsed = SnowModel.parseLocationFile(text)
         if (SnowModel.hasCoordinates(parsed)) {
           root.detectedLocation = parsed
-          root.refreshWeather()
+          root.refreshWeather(explicit)
         } else {
           root.weatherError = true
         }
       }
     }
     onExited: function(exitCode) {
-      if (exitCode !== 0) {
+      if (exitCode !== 0 && root._geoRequestActive) {
+        root._geoRequestActive = false
+        root._geoRequestExplicit = false
         root.detectingLocation = false
         root.weatherError = true
       }
@@ -600,6 +648,8 @@ Item {
     id: weatherProc
     stdout: StdioCollector {
       onStreamFinished: {
+        if (!root._weatherRequestActive) return
+        root._weatherRequestActive = false
         root.fetchingWeather = false
         var parsed = SnowModel.classifyWeather(text)
         if (parsed && parsed.valid) {
@@ -612,7 +662,8 @@ Item {
       }
     }
     onExited: function(exitCode) {
-      if (exitCode !== 0) {
+      if (exitCode !== 0 && root._weatherRequestActive) {
+        root._weatherRequestActive = false
         root.fetchingWeather = false
         root.weatherError = true
       }
@@ -623,12 +674,15 @@ Item {
     id: geocodeProc
     stdout: StdioCollector {
       onStreamFinished: {
+        if (!root._searchRequestActive) return
+        root._searchRequestActive = false
         root.searchingLocation = false
         root.searchResults = SnowModel.parseGeocodingResults(text)
       }
     }
     onExited: function(exitCode) {
-      if (exitCode !== 0) {
+      if (exitCode !== 0 && root._searchRequestActive) {
+        root._searchRequestActive = false
         root.searchingLocation = false
         root.searchResults = []
       }
@@ -646,9 +700,9 @@ Item {
   Timer {
     id: weatherTimer
     interval: Math.max(5, root.refreshMinutes) * 60 * 1000
-    running: root.refreshEnabled
+    running: root._settingsLoaded && root.refreshEnabled
     repeat: true
-    onTriggered: root.refreshWeather()
+    onTriggered: root.refreshIfNeeded()
   }
 
   // ---- Command-line / keybind IPC: `omarchy-shell snow <command>`
@@ -662,7 +716,7 @@ Item {
     function heavy(): string { root.setMode("heavy"); return "heavy" }
     function blizzard(): string { root.setMode("blizzard"); return "blizzard" }
     function toggle(): string { root.toggleSnow(); return root.effectivePreset }
-    function refresh(): string { root.refreshWeather(); return "ok" }
+    function refresh(): string { root.refreshWeather(true); return "ok" }
     function status(): string { return root.statusJson() }
 
     function mode(name: string): string {

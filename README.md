@@ -49,11 +49,14 @@ rm -f ~/.local/state/omarchy/settings/neil-snow.json
 
 ## Dependencies & Network
 
+Version 1.0.1 fixes an automatic-weather opt-out bypass in earlier versions.
+
 - **Runtime:** Omarchy shell (Quickshell), Hyprland, and `curl` (included with Omarchy).
 - **Optional network requests:** When **Live Weather Check** is enabled (you can disable it anytime in the bar popup), the plugin queries fixed HTTPS endpoints via `curl` with timeouts and response-size limits:
   - `https://geo.omarchy.org/` — fallback IP geolocation when neither Omarchy Weather nor a custom city is configured
   - `https://api.open-meteo.com/v1/forecast` — live temperature, snowfall, and wind data
   - `https://geocoding-api.open-meteo.com/v1/search` — on-demand city search from the popup's location picker
+- **When Live Weather Check is off:** no automatic geolocation or forecast request runs, including startup, switching snowfall to Live, changing the saved location, or updates to Omarchy Weather. Disabling checks cancels pending network work. You can still explicitly refresh weather (middle-click, refresh button, or `omarchy-shell snow refresh`), which may use IP geolocation if no coordinates are saved, and explicitly search cities online (typed search text is sent to Open-Meteo). Neither action re-enables automatic checks. Last-known weather and manual snowfall remain available.
 - **Local files:** Persists its own settings to `~/.local/state/omarchy/settings/neil-snow.json`. Reads `~/.local/state/omarchy/settings/weather.json` and `~/.config/omarchy/shell.json` read-only and never modifies user configuration.
 
 ## Bar Controls
@@ -103,6 +106,16 @@ node tests/snow-model.test.js
 omarchy plugin validate .
 omarchy agent look plugin .
 omarchy agent look plugin . --set previewMode=steady --set previewPreset=steady
+```
+
+The optional integration fixture in `tests/privacy-fixture/` uses the
+Omarchy compatibility kit’s `isolated_wayland.py` runner. It instantiates the
+real service with a synthetic home and an offline stub for `curl` (no external
+requests), and checks both existing and missing location files, opt-out startup,
+file watcher changes, manual refresh/search, and cancellation. Run it with:
+
+```bash
+tests/privacy-fixture/run.sh /path/to/isolated_wayland.py /usr/share/omarchy /new/evidence-dir
 ```
 
 ## License

@@ -84,6 +84,7 @@ BarWidget {
     if (autoMotionSuppressed) return strings.t("status.reducedMotion")
     if (isSnowing) return strings.t("status.snowing").arg(presetLabel(activePreset))
     if (fetchingWeather && !weather) return strings.t("status.checking")
+    if (!refreshEnabled && !weather) return strings.t("status.manualWeather")
     if (weatherError && !weather) return strings.t("status.offline")
     return strings.t("status.clear")
   }
@@ -102,7 +103,7 @@ BarWidget {
     } else if (weather && weather.valid) {
       raw = strings.t("tooltip.liveClear").arg(locationName).arg(tempDisplay || strings.t(weather.conditionKey))
     } else {
-      raw = strings.t("tooltip.autoWaiting")
+      raw = strings.t(refreshEnabled ? "tooltip.autoWaiting" : "tooltip.manualWeather")
     }
     return SnowModel.sanitizeText(raw, 140)
   }
@@ -126,7 +127,7 @@ BarWidget {
       if (mouseButton === Qt.RightButton) {
         if (root.snowService) root.snowService.toggleSnow()
       } else if (mouseButton === Qt.MiddleButton) {
-        if (root.snowService) root.snowService.refreshWeather()
+        if (root.snowService) root.snowService.refreshWeather(true)
       } else {
         root.popupOpen = !root.popupOpen
       }
@@ -196,7 +197,7 @@ BarWidget {
           tooltipText: SnowModel.sanitizeText(strings.t("weather.refresh"), 80)
           horizontalPadding: Style.space(8)
           verticalPadding: Style.space(6)
-          onClicked: if (root.snowService) root.snowService.refreshWeather()
+          onClicked: if (root.snowService) root.snowService.refreshWeather(true)
         }
       }
 
@@ -271,7 +272,7 @@ BarWidget {
               anchors.verticalCenter: parent.verticalCenter
               text: root.weather && root.weather.valid
                 ? strings.t(root.weather.conditionKey)
-                : (root.fetchingWeather ? strings.t("status.checking") : strings.t("status.offline"))
+                : (root.fetchingWeather ? strings.t("status.checking") : strings.t(root.refreshEnabled ? "status.offline" : "status.manualWeather"))
               color: Commons.Color.muted
               font.family: Style.font.family
               font.pixelSize: Style.font.bodySmall
@@ -520,7 +521,9 @@ BarWidget {
             }
 
             PlainText {
-              text: strings.t("weather.liveCheckHint").arg(Commons.I18n.formatNumber(root.refreshMinutes))
+              width: parent.width
+              wrapMode: Text.WordWrap
+              text: root.refreshEnabled ? strings.t("weather.liveCheckHint").arg(Commons.I18n.formatNumber(root.refreshMinutes)) : strings.t("weather.liveCheckOffHint")
               color: Commons.Color.muted
               font.family: Style.font.family
               font.pixelSize: Style.font.bodySmall
@@ -556,7 +559,7 @@ BarWidget {
             placeholderText: strings.t("location.placeholder")
             verticalPadding: Style.space(5)
             onTextEdited: {
-              if (root.snowService) root.snowService.searchLocations(text)
+              if (root.snowService) root.snowService.searchLocations(text, true)
             }
             onAccepted: {
               if (root.snowService && root.searchResults.length > 0) {
